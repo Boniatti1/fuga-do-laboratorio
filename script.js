@@ -83,7 +83,12 @@ let estado = {
   musicaMelodiaInterval: null,
   musicaOsciladores: [],
   musicaGanho: null,
-  musicaAcordeAtual: 0
+  musicaAcordeAtual: 0,
+  musicaPasso: 0,
+  musicaProximaBatida: 0,
+  musicaProgressao: 0,
+  musicaDelay: null,
+  musicaEcoGanho: null
 };
 let focoAnteriorModal = null;
 
@@ -152,54 +157,205 @@ function iniciarMusica() {
     [146.83, 174.61, 220],
     [116.54, 146.83, 174.61],
     [174.61, 220, 261.63],
-    [130.81, 164.81, 196]
+    [130.81, 164.81, 196],
+    [146.83, 174.61, 196],
+    [110, 130.81, 164.81]
   ];
+  const progressions = [
+    [0, 1, 2, 3],
+    [0, 2, 3, 1],
+    [0, 3, 1, 2],
+    [0, 4, 1, 3]
+  ];
+  const escala = [293.66, 349.23, 392, 440, 523.25, 587.33, 698.46, 880];
+  const frases = [
+    [0, -1, 3, -1, 5, 3, -1, 2, 0, -1, 3, 5, 7, 5, 3, -1],
+    [0, 3, 5, -1, 7, 5, 3, 2, 0, -1, 3, 5, 7, 5, 3, 2],
+    [5, -1, 7, -1, 6, 5, 3, -1, 5, -1, 7, 6, 5, 3, 2, -1],
+    [0, 3, 5, 3, 7, 5, 3, 2, 0, 2, 3, 5, 7, 5, 3, 0]
+  ];
+
   estado.musicaAtiva = true;
   estado.musicaAcordeAtual = 0;
+  estado.musicaPasso = 0;
+  estado.musicaProgressao = Math.floor(Math.random() * progressions.length);
   estado.musicaGanho = audioCtx.createGain();
   estado.musicaGanho.gain.setValueAtTime(0.0001, audioCtx.currentTime);
-  estado.musicaGanho.gain.exponentialRampToValueAtTime(0.035, audioCtx.currentTime + 2.5);
+  estado.musicaGanho.gain.exponentialRampToValueAtTime(0.14, audioCtx.currentTime + 2.5);
   estado.musicaGanho.connect(audioCtx.destination);
+
+  estado.musicaDelay = audioCtx.createDelay(0.8);
+  estado.musicaDelay.delayTime.value = 0.27;
+  estado.musicaEcoGanho = audioCtx.createGain();
+  const retornoEco = audioCtx.createGain();
+  estado.musicaEcoGanho.gain.value = 0.24;
+  retornoEco.gain.value = 0.16;
+  estado.musicaDelay.connect(estado.musicaEcoGanho);
+  estado.musicaEcoGanho.connect(estado.musicaGanho);
+  estado.musicaDelay.connect(retornoEco);
+  retornoEco.connect(estado.musicaDelay);
+
+  const bufferRuido = audioCtx.createBuffer(1, audioCtx.sampleRate, audioCtx.sampleRate);
+  const dadosRuido = bufferRuido.getChannelData(0);
+  for (let indice = 0; indice < dadosRuido.length; indice++) {
+    dadosRuido[indice] = Math.random() * 2 - 1;
+  }
 
   estado.musicaOsciladores = [0, 1, 2].map((indice) => {
     const oscilador = audioCtx.createOscillator();
     const volume = audioCtx.createGain();
     oscilador.type = indice === 0 ? "sine" : "triangle";
     oscilador.frequency.setValueAtTime(acordes[0][indice], audioCtx.currentTime);
-    volume.gain.setValueAtTime(indice === 0 ? 0.48 : 0.2, audioCtx.currentTime);
+    volume.gain.setValueAtTime([0.26, 0.14, 0.1][indice], audioCtx.currentTime);
     oscilador.connect(volume);
     volume.connect(estado.musicaGanho);
     oscilador.start();
     return oscilador;
   });
 
-  const melodia = [293.66, 349.23, 392, 349.23, 261.63, 293.66, 349.23, 440];
-  let notaMelodia = 0;
-  estado.musicaMelodiaInterval = setInterval(() => {
-    if (!estado.musicaAtiva || !estado.musicaGanho) return;
-    const ahora = audioCtx.currentTime;
+  function tocarNotaAmbiente(indiceEscala, tiempo, paso) {
     const oscilador = audioCtx.createOscillator();
     const volume = audioCtx.createGain();
-    oscilador.type = "sine";
-    oscilador.frequency.setValueAtTime(melodia[notaMelodia % melodia.length], ahora);
-    volume.gain.setValueAtTime(0.0001, ahora);
-    volume.gain.exponentialRampToValueAtTime(0.16, ahora + 0.16);
-    volume.gain.exponentialRampToValueAtTime(0.0001, ahora + 2.1);
-    oscilador.connect(volume);
-    volume.connect(estado.musicaGanho);
-    oscilador.start(ahora);
-    oscilador.stop(ahora + 2.2);
-    notaMelodia++;
-  }, 2400);
+    const panoramica = audioCtx.createStereoPanner();
+    const brilhante = paso % 16 === 12 && Math.floor(paso / 16) % 2 === 1;
+    const duracao = brilhante ? 0.72 : 0.48 + Math.random() * 0.1;
+    const frequencia = escala[indiceEscala] * (brilhante ? 2 : 1);
+    const pico = brilhante ? 0.13 : 0.095;
 
+    oscilador.type = brilhante ? "sine" : "triangle";
+    oscilador.frequency.setValueAtTime(frequencia, tiempo);
+    volume.gain.setValueAtTime(0.0001, tiempo);
+    volume.gain.exponentialRampToValueAtTime(pico, tiempo + 0.025);
+    volume.gain.exponentialRampToValueAtTime(0.0001, tiempo + duracao);
+    panoramica.pan.setValueAtTime((Math.random() * 0.3) - 0.15, tiempo);
+
+    oscilador.connect(volume);
+    volume.connect(panoramica);
+    panoramica.connect(estado.musicaGanho);
+    panoramica.connect(estado.musicaDelay);
+    oscilador.onended = () => {
+      oscilador.disconnect();
+      volume.disconnect();
+      panoramica.disconnect();
+    };
+    oscilador.start(tiempo);
+    oscilador.stop(tiempo + duracao + 0.04);
+  }
+
+  function tocarBaixo(frequencia, tiempo, acentuado) {
+    const oscilador = audioCtx.createOscillator();
+    const volume = audioCtx.createGain();
+    const filtro = audioCtx.createBiquadFilter();
+    filtro.type = "lowpass";
+    filtro.frequency.setValueAtTime(220, tiempo);
+    oscilador.type = "triangle";
+    oscilador.frequency.setValueAtTime(frequencia, tiempo);
+    volume.gain.setValueAtTime(0.0001, tiempo);
+    volume.gain.exponentialRampToValueAtTime(acentuado ? 0.3 : 0.2, tiempo + 0.018);
+    volume.gain.exponentialRampToValueAtTime(0.0001, tiempo + 0.34);
+    oscilador.connect(filtro);
+    filtro.connect(volume);
+    volume.connect(estado.musicaGanho);
+    oscilador.onended = () => {
+      oscilador.disconnect();
+      filtro.disconnect();
+      volume.disconnect();
+    };
+    oscilador.start(tiempo);
+    oscilador.stop(tiempo + 0.36);
+  }
+
+  function tocarPercussao(tipo, tiempo) {
+    if (tipo === "bumbo") {
+      const oscilador = audioCtx.createOscillator();
+      const volume = audioCtx.createGain();
+      oscilador.type = "sine";
+      oscilador.frequency.setValueAtTime(130, tiempo);
+      oscilador.frequency.exponentialRampToValueAtTime(48, tiempo + 0.16);
+      volume.gain.setValueAtTime(0.0001, tiempo);
+      volume.gain.exponentialRampToValueAtTime(0.55, tiempo + 0.008);
+      volume.gain.exponentialRampToValueAtTime(0.0001, tiempo + 0.2);
+      oscilador.connect(volume);
+      volume.connect(estado.musicaGanho);
+      oscilador.onended = () => {
+        oscilador.disconnect();
+        volume.disconnect();
+      };
+      oscilador.start(tiempo);
+      oscilador.stop(tiempo + 0.22);
+      return;
+    }
+
+    const ruido = audioCtx.createBufferSource();
+    const filtro = audioCtx.createBiquadFilter();
+    const volume = audioCtx.createGain();
+    const chimbal = tipo === "chimbal";
+    ruido.buffer = bufferRuido;
+    filtro.type = chimbal ? "highpass" : "bandpass";
+    filtro.frequency.setValueAtTime(chimbal ? 6500 : 1800, tiempo);
+    filtro.Q.value = chimbal ? 0.7 : 0.8;
+    const duracao = chimbal ? 0.035 : 0.16;
+    volume.gain.setValueAtTime(0.0001, tiempo);
+    volume.gain.exponentialRampToValueAtTime(chimbal ? 0.045 : 0.14, tiempo + 0.006);
+    volume.gain.exponentialRampToValueAtTime(0.0001, tiempo + duracao);
+    ruido.connect(filtro);
+    filtro.connect(volume);
+    volume.connect(estado.musicaGanho);
+    ruido.onended = () => {
+      ruido.disconnect();
+      filtro.disconnect();
+      volume.disconnect();
+    };
+    ruido.start(tiempo);
+    ruido.stop(tiempo + duracao + 0.01);
+  }
+
+  estado.musicaProximaBatida = audioCtx.currentTime + 0.35;
   estado.musicaInterval = setInterval(() => {
-    if (!estado.musicaAtiva) return;
-    estado.musicaAcordeAtual = (estado.musicaAcordeAtual + 1) % acordes.length;
+    if (!estado.musicaAtiva || !estado.musicaGanho) return;
     const ahora = audioCtx.currentTime;
-    acordes[estado.musicaAcordeAtual].forEach((nota, indice) => {
-      estado.musicaOsciladores[indice].frequency.setTargetAtTime(nota, ahora, 1.8);
-    });
-  }, 6000);
+    if (ahora < estado.musicaProximaBatida) return;
+    if (ahora - estado.musicaProximaBatida > 0.8) {
+      estado.musicaProximaBatida = ahora;
+    }
+
+    const paso = estado.musicaPasso;
+    if (paso > 0 && paso % 8 === 0) {
+      const progressao = progressions[estado.musicaProgressao];
+      estado.musicaAcordeAtual = (estado.musicaAcordeAtual + 1) % progressao.length;
+      if (estado.musicaAcordeAtual === 0) {
+        estado.musicaProgressao =
+          (estado.musicaProgressao + 1 + Math.floor(Math.random() * (progressions.length - 1))) % progressions.length;
+      }
+
+      const novoAcorde = acordes[progressions[estado.musicaProgressao][estado.musicaAcordeAtual]];
+      novoAcorde.forEach((nota, indice) => {
+        estado.musicaOsciladores[indice].frequency.setTargetAtTime(nota, ahora, 1.4);
+      });
+    }
+
+    const frase = frases[Math.floor(paso / 16) % frases.length];
+    const nota = frase[paso % 16];
+    if (nota >= 0) {
+      tocarNotaAmbiente(nota, ahora, paso);
+    }
+
+    const indiceAcorde = progressions[estado.musicaProgressao][estado.musicaAcordeAtual];
+    const notaRaiz = acordes[indiceAcorde][0];
+    if (paso % 4 === 0 || paso % 4 === 2) {
+      const acentuado = paso % 4 === 0;
+      tocarPercussao(acentuado ? "bumbo" : "caixa", ahora);
+      tocarBaixo(notaRaiz * (acentuado ? 0.5 : 0.75), ahora, acentuado);
+    } else if (paso % 16 === 15 && Math.floor(paso / 16) % 2 === 1) {
+      tocarPercussao("caixa", ahora);
+      tocarPercussao("chimbal", ahora);
+    } else {
+      tocarPercussao("chimbal", ahora);
+    }
+
+    estado.musicaPasso++;
+    estado.musicaProximaBatida += 0.58 + (Math.random() * 0.035);
+  }, 100);
 }
 
 function pararMusica() {
@@ -213,6 +369,8 @@ function pararMusica() {
   estado.musicaGanho.gain.setTargetAtTime(0.0001, ahora, 0.18);
   estado.musicaOsciladores.forEach((oscilador) => oscilador.stop(ahora + 1));
   estado.musicaOsciladores = [];
+  estado.musicaDelay = null;
+  estado.musicaEcoGanho = null;
   estado.musicaGanho = null;
 }
 
